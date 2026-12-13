@@ -63,6 +63,40 @@ Page({
 
   // ---------- 已绑定设备列表（本地保存） ----------
 
+  /**
+   * 同一台相机可能因为旧版本遗留、BLE 标识变化而存成多条：按 deviceId、IP、或
+   * 「同名且都没有 IP」判重，保留较新的凭证。
+   */
+  mergeDevices: function (list) {
+    var out = []
+    for (var i = 0; i < list.length; i++) {
+      var d = list[i]
+      if (!d || !d.deviceId || !d.token) continue
+      var hit = -1
+      for (var j = 0; j < out.length; j++) {
+        var o = out[j]
+        var sameId = o.deviceId === d.deviceId
+        var sameToken = !!(o.token && d.token && o.token === d.token)
+        var sameIp = !!(d.ip && o.ip && d.ip === o.ip)
+        var sameNameNoIp = !!(d.name && o.name && d.name === o.name && (!d.ip || !o.ip))
+        if (sameId || sameToken || sameIp || sameNameNoIp) { hit = j; break }
+      }
+      if (hit < 0) { out.push(d); continue }
+      var keep = out[hit]
+      if (!keep.ip && d.ip) { keep.ip = d.ip; keep.port = d.port }
+      if (!keep.token && d.token) keep.token = d.token
+      if ((d.lastUsed || 0) > (keep.lastUsed || 0)) {
+        keep.deviceId = d.deviceId
+        keep.token = d.token || keep.token
+        keep.name = d.name || keep.name
+        keep.ip = d.ip || keep.ip
+        keep.port = d.port || keep.port
+        keep.lastUsed = d.lastUsed
+      }
+    }
+    return out
+  },
+
   readDevices: function () {
     var list = wx.getStorageSync(STORE_DEVICES)
     if (!Array.isArray(list) || !list.length) {
@@ -76,9 +110,10 @@ Page({
         list = []
       }
     }
-    list = list.filter(function (d) { return d && d.deviceId && d.token })
+    list = this.mergeDevices(list)
     list.sort(function (a, b) { return (b.lastUsed || 0) - (a.lastUsed || 0) })
     this.devices = list
+    wx.setStorageSync(STORE_DEVICES, list)
     return list.map(function (d, i) {
       return {
         deviceId: d.deviceId,
@@ -91,6 +126,7 @@ Page({
   },
 
   writeDevices: function (list) {
+    list = this.mergeDevices(list)
     this.devices = list
     wx.setStorageSync(STORE_DEVICES, list)
     this.setData({
@@ -107,8 +143,7 @@ Page({
   },
 
   upsertDevice: function (dev) {
-    var list = (this.devices || []).filter(function (d) { return d.deviceId !== dev.deviceId })
-    list.push(dev)
+    var list = (this.devices || []).concat([dev])
     list.sort(function (a, b) { return (b.lastUsed || 0) - (a.lastUsed || 0) })
     this.writeDevices(list)
   },
@@ -641,6 +676,10 @@ Page({
     if (!url) {
       wx.showToast({ title: '还没拿到相机地址，先连接', icon: 'none' })
       return
+    }
+    // 带上 token，粘贴到 Safari 就直接是控制页，不用再输配对码
+    if (this.data.token && url.indexOf('t=') < 0) {
+      url += (url.indexOf('?') >= 0 ? '&' : '?') + 't=' + encodeURIComponent(this.data.token)
     }
     wx.setClipboardData({
       data: url,

@@ -13,13 +13,13 @@
           </view>
           <view class="muted">{{item.ip ? item.ip + ':' + item.port : '连接后自动获取地址'}}</view>
         </view>
+        <view class="unbind" bindtap="unbind" data-id="{{item.deviceId}}">解绑</view>
         <button
           class="btn devBtn"
           bindtap="connectSaved"
           data-id="{{item.deviceId}}"
           loading="{{connecting && connectingId === item.deviceId}}"
           disabled="{{connecting}}">连接</button>
-        <view class="unbind" bindtap="unbind" data-id="{{item.deviceId}}">解绑</view>
       </view>
       <view class="hint" style="margin-top:16rpx">点「连接」直接进入控制，不用再配对。</view>
     </block>
