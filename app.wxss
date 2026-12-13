@@ -34,12 +34,18 @@ page {
   font-size: 24rpx;
 }
 
+button::after {
+  border: none;
+}
+
 .btn {
   background: linear-gradient(135deg, #7a2bd6, #c0269a);
-  color: #fff;
+  color: #ffffff;
   border-radius: 20rpx;
   font-size: 30rpx;
   font-weight: 600;
+  line-height: 2.6;
+  padding: 0 20rpx;
 }
 
 .btn-plain {
@@ -47,6 +53,8 @@ page {
   color: #c9b8e6;
   border-radius: 20rpx;
   font-size: 28rpx;
+  line-height: 2.6;
+  padding: 0 20rpx;
 }
 
 .btn-danger {
@@ -54,17 +62,22 @@ page {
   color: #ffb3c4;
   border-radius: 20rpx;
   font-size: 28rpx;
+  font-weight: 600;
+  line-height: 2.6;
+  padding: 0 20rpx;
 }
 
 .row {
   display: flex;
+  flex-direction: row;
   align-items: center;
 }
 
-.row > * {
+.row.gap button {
   flex: 1;
+  margin: 0;
 }
 
-.row.gap > * + * {
+.row.gap button + button {
   margin-left: 20rpx;
 }
