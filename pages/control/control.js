@@ -21,7 +21,12 @@ Page({
     recording: false,
     recText: '00:00',
     webUrl: '',
-    busy: false
+    busy: false,
+    connState: 'off',
+    connText: '未连接',
+    rssi: 0,
+    photos: 0,
+    videos: 0
   },
 
   onLoad: function () {
@@ -32,17 +37,38 @@ Page({
     this.activeDeviceId = ''
     this.bindSeq = 0
     this.adapterPromise = null
+    this.reconnecting = false
+    this.manualClose = false
+    this.reconnectTimer = null
+    this.rssiTimer = null
+    this.probeTimer = null
     this.ble = new ble.BleClient({
       onLine: function (line) { self.handleLine(line) },
       onState: function (state) {
-        if (state === 'disconnected') self.handleDisconnected()
+        if (state === 'disconnected') self.handleBleDown()
       }
     })
     this.setData({ bound: this.readDevices() })
     this.ensureAdapter(true).catch(function () {})
   },
 
+  onShow: function () {
+    // 小程序切后台后 BLE 常被挂起：回前台先探活，没响应就自动重连
+    if (!this.data.paired) return
+    if (this.data.connState === 'on') this.probe()
+    else this.scheduleReconnect()
+  },
+
+  onHide: function () {
+    if (this.rssiTimer) {
+      clearInterval(this.rssiTimer)
+      this.rssiTimer = null
+    }
+  },
+
   onUnload: function () {
+    this.manualClose = true
+    this.stopReconnect()
     this.clearTimers()
     if (this.ble) this.ble.close()
   },
@@ -55,6 +81,14 @@ Page({
     if (this.recTimer) {
       clearInterval(this.recTimer)
       this.recTimer = null
+    }
+    if (this.rssiTimer) {
+      clearInterval(this.rssiTimer)
+      this.rssiTimer = null
+    }
+    if (this.probeTimer) {
+      clearTimeout(this.probeTimer)
+      this.probeTimer = null
     }
   },
 
@@ -212,17 +246,128 @@ Page({
     var dev = this.findDevice(id)
     if (!dev) return
     this.activeDeviceId = id
-    this.setData({ connecting: true, connectingId: id, connected: false, paired: false })
+    this.manualClose = false
+    this.stopReconnect()
+    this.setData({
+      connecting: true,
+      connectingId: id,
+      connected: false,
+      paired: false,
+      connState: 'reconnecting',
+      connText: '连接中…',
+      photos: 0,
+      videos: 0
+    })
     this.ensureAdapter().then(function () {
       return self.connectBle(dev)
     }).then(function () {
       self.ble.writeLine('HELLO').catch(function () {})
       self.ble.writeLine('AUTH ' + dev.token).catch(function () {})
     }).catch(function (err) {
-      self.setData({ connecting: false, connectingId: '' })
+      self.setData({ connecting: false, connectingId: '', connState: 'off', connText: '已断开' })
       self.showConnectError(err)
       self.resetBle()
     })
+  },
+
+  connLabel: function (state, rssi) {
+    if (state === 'on') {
+      if (!rssi) return '已连接'
+      if (rssi < -85) return '信号弱 ' + rssi + 'dBm'
+      return '已连接 ' + rssi + 'dBm'
+    }
+    if (state === 'reconnecting') return '重连中…'
+    return '已断开'
+  },
+
+  startRssiPoll: function () {
+    var self = this
+    if (this.rssiTimer) clearInterval(this.rssiTimer)
+    var read = function () {
+      if (!self.ble || !self.ble.deviceId || self.data.connState !== 'on') return
+      wx.getBLEDeviceRSSI({
+        deviceId: self.ble.deviceId,
+        success: function (r) {
+          var rssi = r.RSSI || 0
+          self.setData({ rssi: rssi, connText: self.connLabel('on', rssi) })
+        }
+      })
+    }
+    read()
+    this.rssiTimer = setInterval(read, 6000)
+  },
+
+  // 发一条 STATUS，4.5 秒收不到 ST 就认为链路已死（切后台回来常遇到）
+  probe: function () {
+    var self = this
+    if (this.data.connState !== 'on' || this.probeTimer) return
+    this.ble.writeLine('STATUS').catch(function () {})
+    this.probeTimer = setTimeout(function () {
+      self.probeTimer = null
+      if (self.data.connState !== 'on') return
+      self.handleBleDown()
+    }, 4500)
+  },
+
+  stopReconnect: function () {
+    this.reconnecting = false
+    if (this.reconnectTimer) {
+      clearTimeout(this.reconnectTimer)
+      this.reconnectTimer = null
+    }
+  },
+
+  scheduleReconnect: function () {
+    var self = this
+    if (this.reconnecting || this.manualClose) return
+    if (!this.data.paired || !this.activeDeviceId) return
+    var dev = this.findDevice(this.activeDeviceId)
+    if (!dev) return
+    this.reconnecting = true
+    this.setData({ connState: 'reconnecting', connText: '重连中…' })
+    var delays = [1000, 2500, 5000, 8000, 12000]
+    var attempt = 0
+
+    var tick = function () {
+      if (!self.reconnecting) return
+      self.ensureAdapter(true).then(function () {
+        return self.connectBle(dev)
+      }).then(function () {
+        self.ble.writeLine('HELLO').catch(function () {})
+        self.ble.writeLine('AUTH ' + dev.token).catch(function () {})
+        // 等 AUTH OK 回来再由 onPaired 收尾
+      }).catch(function () {
+        attempt += 1
+        var wait = delays[Math.min(attempt, delays.length - 1)]
+        if (self.reconnecting) {
+          self.reconnectTimer = setTimeout(tick, wait)
+        }
+      })
+    }
+    tick()
+  },
+
+  // BLE 断开：已配对就自动重连，不把界面打回配对列表
+  handleBleDown: function () {
+    this.clearTimers()
+    this.adapterPromise = null
+    this.setData({ connected: false, adapterReady: false })
+    if (this.manualClose || !this.data.paired) {
+      this.stopReconnect()
+      this.setData({
+        connState: 'off',
+        connText: '已断开',
+        paired: false,
+        connecting: false,
+        connectingId: '',
+        token: '',
+        recording: false,
+        statusText: '已断开'
+      })
+      return
+    }
+    this.setData({ connState: 'reconnecting', connText: '重连中…' })
+    this.scheduleReconnect()
   },
 
   // iOS 的 BLE 标识可能变，连不上时按名字重扫一次再连
@@ -297,7 +442,7 @@ Page({
       return
     }
     var seq = ++this.bindSeq
-    this.setData({ binding: true, bindingText: '正在搜索附近的相机…' })
+    this.setData({ binding: true, bindingText: '正在搜索附近的相机…', photos: 0, videos: 0 })
     this.ensureAdapter().then(function () {
       if (seq !== self.bindSeq) return null
       return self.scanByService(9000).then(function (found) {
@@ -366,21 +511,6 @@ Page({
 
   // ---------- 协议 ----------
 
-  handleDisconnected: function () {
-    this.clearTimers()
-    this.adapterPromise = null
-    this.setData({
-      connected: false,
-      paired: false,
-      connecting: false,
-      connectingId: '',
-      adapterReady: false,
-      token: '',
-      recording: false,
-      statusText: '已断开'
-    })
-  },
-
   handleLine: function (line) {
     if (line.indexOf('HELLO ') === 0) {
       this.onHello(this.parseJson(line.substring(6)))
@@ -406,6 +536,7 @@ Page({
       return
     }
     if (line.indexOf('OK PHOTO') === 0) {
+      this.setData({ photos: this.data.photos + 1 })
       wx.showToast({ title: '已拍照', icon: 'success' })
       return
     }
@@ -414,6 +545,7 @@ Page({
       return
     }
     if (line.indexOf('OK RECSTOP') === 0) {
+      this.setData({ videos: this.data.videos + 1 })
       wx.showToast({ title: '录像已保存', icon: 'success' })
       return
     }
@@ -471,6 +603,9 @@ Page({
     }
     this.activeDeviceId = dev.deviceId
     this.upsertDevice(dev)
+    var reconnected = this.reconnecting
+    this.stopReconnect()
+    this.manualClose = false
     this.setData({
       binding: false,
       bindingText: '',
@@ -478,6 +613,8 @@ Page({
       connectingId: '',
       connected: true,
       paired: true,
+      connState: 'on',
+      connText: this.connLabel('on', this.data.rssi),
       token: token,
       deviceLabel: dev.name,
       ip: dev.ip,
@@ -485,8 +622,9 @@ Page({
       webUrl: dev.ip ? 'http://' + dev.ip + ':' + dev.port + '/ui' : this.data.webUrl,
       statusText: '已配对'
     })
-    wx.showToast({ title: '已连接', icon: 'success' })
+    wx.showToast({ title: reconnected ? '已重新连接' : '已连接', icon: 'success' })
     this.clearTimers()
+    this.startRssiPoll()
     this.ble.writeLine('STATUS').catch(function () {})
     this.statusTimer = setInterval(function () {
       self.ble.writeLine('STATUS').catch(function () {})
@@ -496,6 +634,7 @@ Page({
   onAuthExpired: function () {
     var id = this.activeDeviceId || this.ble.deviceId
     this.clearTimers()
+    this.stopReconnect()
     this.bindPending = null
     var list = (this.devices || []).filter(function (d) { return d.deviceId !== id })
     this.writeDevices(list)
@@ -508,6 +647,8 @@ Page({
       binding: false,
       bindingText: '',
       token: '',
+      connState: 'off',
+      connText: '已断开',
       statusText: '已断开'
     })
     wx.showModal({
@@ -520,6 +661,10 @@ Page({
 
   onStatus: function (s) {
     if (!s) return
+    if (this.probeTimer) {
+      clearTimeout(this.probeTimer)
+      this.probeTimer = null
+    }
     var recording = s.state === 'recording'
     var patch = {
       recording: recording,
@@ -564,8 +709,8 @@ Page({
   // ---------- 拍照 / 录像 / 相册 ----------
 
   shoot: function () {
-    if (!this.data.paired) {
-      wx.showToast({ title: '先连接相机', icon: 'none' })
+    if (this.data.connState !== 'on') {
+      wx.showToast({ title: this.data.connState === 'reconnecting' ? '正在重连，稍等' : '先连接相机', icon: 'none' })
       return
     }
     if (this.data.busy) return
@@ -577,8 +722,8 @@ Page({
   },
 
   toggleRecord: function () {
-    if (!this.data.paired) {
-      wx.showToast({ title: '先连接相机', icon: 'none' })
+    if (this.data.connState !== 'on') {
+      wx.showToast({ title: this.data.connState === 'reconnecting' ? '正在重连，稍等' : '先连接相机', icon: 'none' })
       return
     }
     var line = this.data.recording ? 'REC STOP' : 'REC START'
@@ -606,6 +751,8 @@ Page({
   },
 
   disconnect: function () {
+    this.manualClose = true
+    this.stopReconnect()
     this.clearTimers()
     this.ble.close()
     this.adapterPromise = null
@@ -615,6 +762,9 @@ Page({
       connecting: false,
       connectingId: '',
       adapterReady: false,
+      connState: 'off',
+      connText: '未连接',
+      rssi: 0,
       statusText: '已断开',
       token: ''
     })

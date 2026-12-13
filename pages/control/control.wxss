@@ -73,3 +73,38 @@
   background: #2c1c49;
   color: #e0d3f5;
 }
+
+.statusBox.offline {
+  background: #3a2030;
+  color: #ffc9a8;
+}
+
+.counts {
+  margin-top: 14rpx;
+  padding-left: 4rpx;
+  font-size: 24rpx;
+  color: #8d7fa8;
+}
+
+.connTag {
+  padding: 2rpx 14rpx;
+  border-radius: 999rpx;
+  font-size: 22rpx;
+  background: #2c1c49;
+  color: #c9b8e6;
+}
+
+.connTag.on {
+  background: #16402f;
+  color: #7fe0b0;
+}
+
+.connTag.reconnecting {
+  background: #4a3a12;
+  color: #ffd27a;
+}
+
+.connTag.off {
+  background: #3a2030;
+  color: #ffb3c4;
+}

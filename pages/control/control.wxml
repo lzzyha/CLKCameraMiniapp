@@ -51,18 +51,24 @@
     <view class="card">
       <view class="row" style="justify-content:space-between">
         <text style="font-weight:600">{{deviceLabel}}</text>
-        <text class="muted">{{battery >= 0 ? '电量 ' + battery + '%' : ''}}</text>
+        <view class="row">
+          <text class="connTag {{connState}}">{{connText}}</text>
+          <text class="muted" style="margin-left:14rpx">{{battery >= 0 ? '电量 ' + battery + '%' : ''}}</text>
+        </view>
       </view>
 
-      <view class="statusBox {{recording ? 'rec' : ''}} {{busy ? 'busy' : ''}}">
-        <text wx:if="{{recording}}">● 正在录像 {{recText}}</text>
+      <view class="statusBox {{recording ? 'rec' : ''}} {{busy ? 'busy' : ''}} {{connState === 'on' ? '' : 'offline'}}">
+        <text wx:if="{{connState !== 'on'}}">{{connText}}</text>
+        <text wx:elif="{{recording}}">● 正在录像 {{recText}}</text>
         <text wx:elif="{{busy}}">正在拍照…</text>
         <text wx:else>{{statusText === '待机' || statusText === '已配对' ? '待机 · 可以拍照或录像' : statusText}}</text>
       </view>
 
+      <view class="counts">本次连接 · 拍照 {{photos}} 张 · 录像 {{videos}} 段</view>
+
       <view class="row gap" style="margin-top:24rpx">
-        <button class="btn" bindtap="shoot" disabled="{{busy}}">拍照</button>
-        <button class="{{recording ? 'btn-danger' : 'btn-plain'}}" bindtap="toggleRecord">
+        <button class="btn" bindtap="shoot" disabled="{{busy || connState !== 'on'}}">拍照</button>
+        <button class="{{recording ? 'btn-danger' : 'btn-plain'}}" bindtap="toggleRecord" disabled="{{connState !== 'on'}}">
           {{recording ? '停止录像' : '开始录像'}}
         </button>
       </view>
