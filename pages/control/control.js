@@ -1,16 +1,18 @@
 var ble = require('../../utils/ble.js')
 
+var STORE_DEVICES = 'rcam.devices'
+
 Page({
   data: {
     adapterReady: false,
-    scanning: false,
-    devices: [],
+    bound: [],
+    connecting: false,
     connectingId: '',
+    binding: false,
+    bindingText: '',
     connected: false,
-    deviceLabel: '',
-    pin: '',
-    pinNeeded: false,
     paired: false,
+    deviceLabel: '',
     ip: '',
     port: 0,
     token: '',
@@ -21,23 +23,26 @@ Page({
     media: [],
     total: 0,
     webUrl: '',
-    busy: false,
-    remembered: false
+    busy: false
   },
 
   onLoad: function () {
     var self = this
     this.mediaBuffer = []
     this.recStartAt = 0
-    this.pendingPin = ''
-    this.setData({ remembered: !!wx.getStorageSync('rcam.token') })
+    this.bindPending = null
+    this.helloInfo = null
+    this.activeDeviceId = ''
+    this.bindSeq = 0
+    this.adapterPromise = null
     this.ble = new ble.BleClient({
       onLine: function (line) { self.handleLine(line) },
       onState: function (state) {
         if (state === 'disconnected') self.handleDisconnected()
       }
     })
-    this.initAdapter()
+    this.setData({ bound: this.readDevices() })
+    this.ensureAdapter(true).catch(function () {})
   },
 
   onUnload: function () {
@@ -56,101 +61,288 @@ Page({
     }
   },
 
-  initAdapter: function () {
-    var self = this
-    this.ble.openAdapter().then(function () {
-      self.setData({ adapterReady: true })
-      self.scan()
-    }).catch(function (err) {
-      var msg = err && err.errCode === 10001 ? '手机蓝牙没开，请先打开蓝牙' : '蓝牙初始化失败，请检查微信的蓝牙权限'
-      self.setData({ adapterReady: false })
-      wx.showToast({ title: msg, icon: 'none', duration: 2600 })
+  // ---------- 已绑定设备列表（本地保存） ----------
+
+  readDevices: function () {
+    var list = wx.getStorageSync(STORE_DEVICES)
+    if (!Array.isArray(list) || !list.length) {
+      // 兼容旧版：只有一台相机、token 和 BLE id 分开存
+      var token = wx.getStorageSync('rcam.token') || ''
+      var legacyId = wx.getStorageSync('rcam.device') || ''
+      if (token && legacyId) {
+        list = [{ deviceId: legacyId, name: 'CLK相机', token: token, ip: '', port: 0, lastUsed: Date.now() }]
+        wx.setStorageSync(STORE_DEVICES, list)
+      } else {
+        list = []
+      }
+    }
+    list = list.filter(function (d) { return d && d.deviceId && d.token })
+    list.sort(function (a, b) { return (b.lastUsed || 0) - (a.lastUsed || 0) })
+    this.devices = list
+    return list.map(function (d, i) {
+      return {
+        deviceId: d.deviceId,
+        name: d.name || 'CLK相机',
+        ip: d.ip || '',
+        port: d.port || 0,
+        primary: i === 0
+      }
     })
   },
 
-  scan: function () {
+  writeDevices: function (list) {
+    this.devices = list
+    wx.setStorageSync(STORE_DEVICES, list)
+    this.setData({
+      bound: list.map(function (d, i) {
+        return {
+          deviceId: d.deviceId,
+          name: d.name || 'CLK相机',
+          ip: d.ip || '',
+          port: d.port || 0,
+          primary: i === 0
+        }
+      })
+    })
+  },
+
+  upsertDevice: function (dev) {
+    var list = (this.devices || []).filter(function (d) { return d.deviceId !== dev.deviceId })
+    list.push(dev)
+    list.sort(function (a, b) { return (b.lastUsed || 0) - (a.lastUsed || 0) })
+    this.writeDevices(list)
+  },
+
+  patchStoredDevice: function (deviceId, patch) {
+    var list = this.devices || []
+    for (var i = 0; i < list.length; i++) {
+      if (list[i].deviceId === deviceId) {
+        if (patch.ip) list[i].ip = patch.ip
+        if (patch.port) list[i].port = patch.port
+        if (patch.name) list[i].name = patch.name
+        this.writeDevices(list)
+        return
+      }
+    }
+  },
+
+  findDevice: function (deviceId) {
+    var list = this.devices || []
+    for (var i = 0; i < list.length; i++) {
+      if (list[i].deviceId === deviceId) return list[i]
+    }
+    return null
+  },
+
+  // ---------- 蓝牙 ----------
+
+  ensureAdapter: function (silent) {
     var self = this
-    if (!this.data.adapterReady) {
-      this.initAdapter()
+    if (this.data.adapterReady) return Promise.resolve(true)
+    if (this.adapterPromise) return this.adapterPromise
+    this.adapterPromise = this.ble.openAdapter().then(function () {
+      self.setData({ adapterReady: true })
+      return true
+    }).catch(function (err) {
+      self.adapterPromise = null
+      self.setData({ adapterReady: false })
+      if (!silent) {
+        var msg = err && err.errCode === 10001 ? '手机蓝牙没开，请先打开蓝牙' : '蓝牙初始化失败，请检查微信的蓝牙权限'
+        wx.showToast({ title: msg, icon: 'none', duration: 2600 })
+      }
+      throw err
+    })
+    return this.adapterPromise
+  },
+
+  // 按服务 UUID 扫一遍，返回这段时间内发现的相机
+  scanByService: function (ms) {
+    var self = this
+    var found = []
+    var seen = {}
+    return new Promise(function (resolve, reject) {
+      self.ble.startScan(function (d) {
+        if (seen[d.deviceId]) return
+        seen[d.deviceId] = true
+        found.push(d)
+      }).then(function () {
+        setTimeout(function () {
+          self.ble.stopScan().then(function () { resolve(found) })
+        }, ms)
+      }).catch(reject)
+    })
+  },
+
+  connectSaved: function (e) {
+    var self = this
+    if (this.data.connecting) return
+    var id = e.currentTarget.dataset.id
+    var dev = this.findDevice(id)
+    if (!dev) return
+    this.activeDeviceId = id
+    this.setData({ connecting: true, connectingId: id, connected: false, paired: false })
+    this.ensureAdapter().then(function () {
+      return self.connectBle(dev)
+    }).then(function () {
+      self.ble.writeLine('HELLO').catch(function () {})
+      self.ble.writeLine('AUTH ' + dev.token).catch(function () {})
+    }).catch(function (err) {
+      self.setData({ connecting: false, connectingId: '' })
+      self.showConnectError(err)
+      self.resetBle()
+    })
+  },
+
+  // iOS 的 BLE 标识可能变，连不上时按名字重扫一次再连
+  connectBle: function (dev) {
+    var self = this
+    return this.ble.connect(dev.deviceId).catch(function (err) {
+      if (!err || (err.errCode !== 10003 && err.errCode !== 10012)) throw err
+      return self.scanByService(8000).then(function (found) {
+        var want = (dev.name || '').toLowerCase()
+        var hit = null
+        for (var i = 0; i < found.length; i++) {
+          var n = (found[i].name || '').toLowerCase()
+          if (want && n && (n.indexOf(want) >= 0 || want.indexOf(n) >= 0)) { hit = found[i]; break }
+        }
+        if (!hit) hit = found[0]
+        if (!hit) throw err
+        dev.deviceId = hit.deviceId
+        return self.ble.connect(hit.deviceId)
+      })
+    })
+  },
+
+  showConnectError: function (err) {
+    var msg = '连接失败，确认相机 App 在运行、蓝牙已开'
+    if (err && err.errCode === 10003) msg = '连接失败：设备不在范围内'
+    if (err && err.errCode === 10012) msg = '连接超时，靠近相机再试'
+    if (err && err.errMsg && err.errMsg.indexOf('service') >= 0) msg = '连上了，但没找到相机服务'
+    wx.showToast({ title: msg, icon: 'none', duration: 2800 })
+  },
+
+  resetBle: function () {
+    if (this.ble) this.ble.close()
+    this.adapterPromise = null
+    this.setData({ adapterReady: false })
+  },
+
+  // ---------- 绑定新设备：扫相机二维码，不输数字 ----------
+
+  bindNew: function () {
+    var self = this
+    if (this.data.connecting || this.data.binding) return
+    wx.scanCode({
+      onlyFromCamera: false,
+      scanType: ['qrCode'],
+      success: function (res) { self.startBind(res.result || '') },
+      fail: function () {}
+    })
+  },
+
+  parsePair: function (text) {
+    if (!text || text.indexOf('rcam://pair') !== 0) return null
+    var query = text.split('?')[1] || ''
+    var map = {}
+    query.split('&').forEach(function (kv) {
+      var i = kv.indexOf('=')
+      if (i > 0) map[kv.substring(0, i)] = decodeURIComponent(kv.substring(i + 1))
+    })
+    return map
+  },
+
+  startBind: function (text) {
+    var self = this
+    var map = this.parsePair(text)
+    if (!map || !map.c) {
+      if (text && (text.indexOf('http://') === 0 || text.indexOf('https://') === 0)) {
+        wx.showToast({ title: '这是网页地址，绑定请扫相机上的配对二维码', icon: 'none', duration: 2800 })
+      } else if (text && text.indexOf('WIFI:') === 0) {
+        wx.showToast({ title: '这是 Wi-Fi 码，绑定请扫配对二维码', icon: 'none', duration: 2800 })
+      } else {
+        wx.showToast({ title: '这不是 CLK 相机的配对二维码', icon: 'none', duration: 2600 })
+      }
       return
     }
-    this.setData({ scanning: true, devices: [] })
-    this.ble.startScan(function (d) {
-      var list = self.data.devices.slice()
-      var hit = -1
-      for (var i = 0; i < list.length; i++) {
-        if (list[i].deviceId === d.deviceId) { hit = i; break }
-      }
-      if (hit >= 0) {
-        list[hit].RSSI = d.RSSI
-        if (d.name && !list[hit].name) list[hit].name = d.name
-      } else {
-        list.push(d)
-      }
-      list.sort(function (a, b) { return b.RSSI - a.RSSI })
-      self.setData({ devices: list })
-    }).catch(function () {
-      self.setData({ scanning: false })
-      wx.showToast({ title: '搜索失败，检查蓝牙权限', icon: 'none' })
+    var seq = ++this.bindSeq
+    this.setData({ binding: true, bindingText: '正在搜索附近的相机…' })
+    this.ensureAdapter().then(function () {
+      if (seq !== self.bindSeq) return null
+      return self.scanByService(9000).then(function (found) {
+        if (seq !== self.bindSeq) return null
+        if (!found.length) throw new Error('no-device')
+        var want = (map.n || '').toLowerCase()
+        var hit = null
+        if (want) {
+          for (var i = 0; i < found.length; i++) {
+            var n = (found[i].name || '').toLowerCase()
+            if (n && (n.indexOf(want) >= 0 || want.indexOf(n) >= 0)) { hit = found[i]; break }
+          }
+        }
+        if (!hit) hit = found[0]
+        self.bindPending = {
+          deviceId: hit.deviceId,
+          name: map.n || hit.name || 'CLK相机',
+          ip: map.h || '',
+          port: parseInt(map.p, 10) || 0,
+          pin: map.c
+        }
+        self.activeDeviceId = hit.deviceId
+        self.setData({ bindingText: '正在配对…' })
+        return self.ble.connect(hit.deviceId).then(function () {
+          self.ble.writeLine('HELLO').catch(function () {})
+          self.ble.writeLine('AUTH ' + map.c).catch(function () {})
+        })
+      })
+    }).catch(function (err) {
+      if (seq !== self.bindSeq) return
+      self.bindPending = null
+      self.setData({ binding: false, bindingText: '' })
+      var msg = (err && err.message === 'no-device')
+        ? '没找到相机：确认相机 App 已启动、蓝牙已开、离近一点'
+        : '绑定失败，请重试'
+      wx.showToast({ title: msg, icon: 'none', duration: 2800 })
+      self.resetBle()
     })
-    setTimeout(function () {
-      if (self.data.scanning) self.stopScan()
-    }, 12000)
   },
 
-  stopScan: function () {
-    var self = this
-    this.ble.stopScan().then(function () {
-      self.setData({ scanning: false })
-    })
+  cancelBind: function () {
+    this.bindSeq++
+    this.bindPending = null
+    this.resetBle()
+    this.setData({ binding: false, bindingText: '', connecting: false, connectingId: '' })
   },
 
-  connect: function (e) {
+  unbind: function (e) {
     var self = this
     var id = e.currentTarget.dataset.id
-    var name = e.currentTarget.dataset.name || '相机'
-    if (this.data.connectingId) return
-    this.setData({ connectingId: id })
-    this.stopScan()
-    this.ble.connect(id).then(function () {
-      self.setData({
-        connected: true,
-        connectingId: '',
-        deviceLabel: name,
-        devices: []
-      })
-      wx.showToast({ title: '已连接', icon: 'success' })
-      self.ble.writeLine('HELLO').catch(function () {})
-      self.autoAuth(id)
-    }).catch(function (err) {
-      self.setData({ connectingId: '' })
-      var msg = '连接失败'
-      if (err && err.errCode === 10003) msg = '连接失败：设备不在范围内'
-      if (err && err.errMsg && err.errMsg.indexOf('service') >= 0) msg = '连上了，但没找到相机服务'
-      wx.showToast({ title: msg, icon: 'none', duration: 2400 })
-      self.ble.close()
+    var dev = this.findDevice(id)
+    if (!dev) return
+    wx.showModal({
+      title: '解绑 ' + (dev.name || 'CLK相机'),
+      content: '解绑后需要重新扫相机二维码才能连接。',
+      confirmText: '解绑',
+      confirmColor: '#c0269a',
+      success: function (res) {
+        if (!res.confirm) return
+        var list = (self.devices || []).filter(function (d) { return d.deviceId !== id })
+        self.writeDevices(list)
+        wx.showToast({ title: '已解绑', icon: 'none' })
+      }
     })
   },
 
-  // 同一个相机第二次连上时，用记住的 token 静默配对；否则用刚扫码/输入的配对码
-  autoAuth: function (deviceId) {
-    var stored = wx.getStorageSync('rcam.token') || ''
-    var storedDevice = wx.getStorageSync('rcam.device') || ''
-    if (stored && storedDevice === deviceId) {
-      this.ble.writeLine('AUTH ' + stored).catch(function () {})
-      return
-    }
-    if (this.pendingPin) {
-      this.ble.writeLine('AUTH ' + this.pendingPin).catch(function () {})
-    }
-  },
+  // ---------- 协议 ----------
 
   handleDisconnected: function () {
     this.clearTimers()
+    this.adapterPromise = null
     this.setData({
       connected: false,
       paired: false,
-      pinNeeded: false,
+      connecting: false,
+      connectingId: '',
+      adapterReady: false,
       token: '',
       recording: false,
       statusText: '已断开',
@@ -170,14 +362,8 @@ Page({
     }
     if (line.indexOf('AUTH BAD') === 0) {
       var left = parseInt(line.substring(9), 10)
-      if (left === -1) {
-        // 记住的 token 失效了（相机端换了码），清掉后用配对码重新配对
-        wx.removeStorageSync('rcam.token')
-        this.setData({ remembered: false })
-        wx.showToast({ title: '需要重新配对：输入相机上的配对码', icon: 'none', duration: 2600 })
-        return
-      }
-      wx.showToast({ title: '配对码不对', icon: 'none' })
+      if (left === -1) this.onAuthExpired()
+      else wx.showToast({ title: '配对码不对', icon: 'none' })
       return
     }
     if (line.indexOf('AUTH WAIT') === 0) {
@@ -234,35 +420,92 @@ Page({
 
   onHello: function (info) {
     if (!info) return
-    var label = this.data.deviceLabel || info.n || '相机'
+    this.helloInfo = info
+    var ip = info.ip || this.data.ip
+    var port = info.p || this.data.port
     this.setData({
-      deviceLabel: label,
-      ip: info.ip || '',
-      port: info.p || 0,
-      pinNeeded: true,
-      webUrl: info.ip ? 'http://' + info.ip + ':' + info.p + '/ui' : ''
+      ip: ip,
+      port: port,
+      webUrl: ip ? 'http://' + ip + ':' + port + '/ui' : this.data.webUrl
     })
+    if (this.data.paired && this.activeDeviceId) {
+      this.patchStoredDevice(this.activeDeviceId, { ip: ip, port: port })
+    }
   },
 
   onPaired: function (token) {
     var self = this
-    wx.setStorageSync('rcam.token', token)
-    wx.setStorageSync('rcam.device', this.ble.deviceId)
-    this.pendingPin = ''
+    var info = this.helloInfo || {}
+    var dev = null
+    if (this.bindPending) {
+      dev = {
+        deviceId: this.bindPending.deviceId,
+        name: this.bindPending.name || info.n || 'CLK相机',
+        token: token,
+        ip: this.bindPending.ip || info.ip || '',
+        port: this.bindPending.port || info.p || 0,
+        lastUsed: Date.now()
+      }
+      this.bindPending = null
+    } else {
+      var id = this.activeDeviceId || this.ble.deviceId
+      var stored = this.findDevice(id)
+      dev = stored || { deviceId: id, name: info.n || 'CLK相机', token: token, ip: '', port: 0 }
+      dev.token = token
+      dev.ip = info.ip || dev.ip || ''
+      dev.port = info.p || dev.port || 0
+      dev.lastUsed = Date.now()
+      if (info.n) dev.name = info.n
+    }
+    this.activeDeviceId = dev.deviceId
+    this.upsertDevice(dev)
     this.setData({
+      binding: false,
+      bindingText: '',
+      connecting: false,
+      connectingId: '',
+      connected: true,
       paired: true,
-      pinNeeded: false,
       token: token,
-      remembered: true,
+      deviceLabel: dev.name,
+      ip: dev.ip,
+      port: dev.port,
+      webUrl: dev.ip ? 'http://' + dev.ip + ':' + dev.port + '/ui' : this.data.webUrl,
       statusText: '已配对'
     })
-    wx.showToast({ title: '配对成功', icon: 'success' })
+    wx.showToast({ title: '已连接', icon: 'success' })
     this.clearTimers()
     this.ble.writeLine('STATUS').catch(function () {})
     this.statusTimer = setInterval(function () {
       self.ble.writeLine('STATUS').catch(function () {})
     }, 2500)
     this.requestMedia()
+  },
+
+  onAuthExpired: function () {
+    var id = this.activeDeviceId || this.ble.deviceId
+    this.clearTimers()
+    this.bindPending = null
+    var list = (this.devices || []).filter(function (d) { return d.deviceId !== id })
+    this.writeDevices(list)
+    this.resetBle()
+    this.setData({
+      connected: false,
+      paired: false,
+      connecting: false,
+      connectingId: '',
+      binding: false,
+      bindingText: '',
+      token: '',
+      media: [],
+      statusText: '已断开'
+    })
+    wx.showModal({
+      title: '配对已失效',
+      content: '相机端可能重置过。请点「绑定新设备」，重新扫一下相机上的二维码。',
+      showCancel: false,
+      confirmText: '知道了'
+    })
   },
 
   onStatus: function (s) {
@@ -308,86 +551,11 @@ Page({
     wx.showToast({ title: map[code] || ('错误：' + code), icon: 'none' })
   },
 
-  onPinInput: function (e) {
-    this.setData({ pin: e.detail.value })
-  },
-
-  // 扫相机屏幕上的二维码：rcam://pair 自动填配对码，http 地址直接给出网页入口
-  scanQr: function () {
-    var self = this
-    wx.scanCode({
-      onlyFromCamera: false,
-      scanType: ['qrCode'],
-      success: function (res) { self.applyScan(res.result || '') },
-      fail: function () {}
-    })
-  },
-
-  applyScan: function (text) {
-    if (!text) return
-    if (text.indexOf('http://') === 0 || text.indexOf('https://') === 0) {
-      this.setData({ webUrl: text })
-      wx.showModal({
-        title: '网页控制地址',
-        content: text + '\n\n复制后到 Safari 打开，可看实时画面和相册。',
-        confirmText: '复制',
-        success: function (r) {
-          if (r.confirm) wx.setClipboardData({ data: text })
-        }
-      })
-      return
-    }
-    if (text.indexOf('WIFI:') === 0) {
-      wx.showModal({
-        title: '这是 Wi-Fi 码',
-        content: '请用 iPhone 自带「相机」扫这个码，可以直接连上相机热点。',
-        showCancel: false
-      })
-      return
-    }
-    if (text.indexOf('rcam://pair') === 0) {
-      var query = text.split('?')[1] || ''
-      var map = {}
-      query.split('&').forEach(function (kv) {
-        var i = kv.indexOf('=')
-        if (i > 0) map[kv.substring(0, i)] = decodeURIComponent(kv.substring(i + 1))
-      })
-      var patch = { pin: map.c || '' }
-      if (map.h) patch.ip = map.h
-      if (map.p) patch.port = parseInt(map.p, 10) || 0
-      if (map.h && map.p) patch.webUrl = 'http://' + map.h + ':' + map.p + '/ui'
-      this.setData(patch)
-      this.pendingPin = map.c || ''
-      if (this.data.connected && this.pendingPin) {
-        this.ble.writeLine('AUTH ' + this.pendingPin).catch(function () {})
-        wx.showToast({ title: '已读取配对码，正在配对', icon: 'none' })
-      } else {
-        wx.showToast({ title: '已读取配对码，连上设备会自动配对', icon: 'none', duration: 2400 })
-        if (!this.data.scanning) this.scan()
-      }
-      return
-    }
-    wx.showToast({ title: '这不是相机的二维码', icon: 'none' })
-  },
-
-  pair: function () {
-    if (!this.data.connected) {
-      wx.showToast({ title: '先连接设备', icon: 'none' })
-      return
-    }
-    var pin = (this.data.pin || '').trim()
-    if (!/^[0-9]{6}$/.test(pin)) {
-      wx.showToast({ title: '输入相机屏幕上的 6 位配对码', icon: 'none' })
-      return
-    }
-    this.ble.writeLine('AUTH ' + pin).catch(function () {
-      wx.showToast({ title: '发送失败，重连试试', icon: 'none' })
-    })
-  },
+  // ---------- 拍照 / 录像 / 相册 ----------
 
   shoot: function () {
     if (!this.data.paired) {
-      wx.showToast({ title: '先配对', icon: 'none' })
+      wx.showToast({ title: '先连接相机', icon: 'none' })
       return
     }
     if (this.data.busy) return
@@ -400,7 +568,7 @@ Page({
 
   toggleRecord: function () {
     if (!this.data.paired) {
-      wx.showToast({ title: '先配对', icon: 'none' })
+      wx.showToast({ title: '先连接相机', icon: 'none' })
       return
     }
     var line = this.data.recording ? 'REC STOP' : 'REC START'
@@ -471,7 +639,7 @@ Page({
   copyWebUrl: function () {
     var url = this.data.webUrl
     if (!url) {
-      wx.showToast({ title: '还没拿到相机地址，先配对', icon: 'none' })
+      wx.showToast({ title: '还没拿到相机地址，先连接', icon: 'none' })
       return
     }
     wx.setClipboardData({
@@ -485,14 +653,16 @@ Page({
   disconnect: function () {
     this.clearTimers()
     this.ble.close()
+    this.adapterPromise = null
     this.setData({
       connected: false,
       paired: false,
-      pinNeeded: false,
-      devices: [],
+      connecting: false,
+      connectingId: '',
+      adapterReady: false,
       media: [],
       statusText: '已断开',
-      pin: ''
+      token: ''
     })
   },
 

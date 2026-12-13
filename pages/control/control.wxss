@@ -1,3 +1,53 @@
 .container {
   padding: 24rpx 24rpx 80rpx;
 }
+
+.devRow {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  padding: 22rpx 0;
+  border-bottom: 1rpx solid #2c1c49;
+}
+
+.devRow:last-of-type {
+  border-bottom: none;
+}
+
+.devMeta {
+  flex: 1;
+  min-width: 0;
+  margin-right: 12rpx;
+}
+
+.devName {
+  font-size: 30rpx;
+  font-weight: 600;
+  color: #f2f0f5;
+}
+
+.tag {
+  display: inline-block;
+  margin-left: 10rpx;
+  padding: 0 10rpx;
+  font-size: 20rpx;
+  font-weight: 400;
+  color: #d7a6ff;
+  background: #2c1c49;
+  border-radius: 8rpx;
+  line-height: 32rpx;
+}
+
+.devBtn {
+  width: 160rpx;
+  font-size: 26rpx;
+  line-height: 2.2;
+  padding: 0;
+  margin: 0;
+}
+
+.unbind {
+  margin-left: 18rpx;
+  font-size: 24rpx;
+  color: #a496bd;
+}

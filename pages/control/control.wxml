@@ -1,48 +1,49 @@
 <view class="container">
 
-  <!-- 连接 -->
-  <view class="card" wx:if="{{!connected}}">
-    <view class="title">连接相机</view>
-    <view class="hint">1. 先打开相机端 App，启动服务；</view>
-    <view class="hint">2. 手机连上相机热点（或在同一 Wi-Fi）；</view>
-    <view class="hint">3. 打开手机蓝牙，点下面的按钮搜索设备。</view>
-    <button class="btn" style="margin-top:24rpx" bindtap="scan" loading="{{scanning}}">
-      {{scanning ? '正在搜索…' : '搜索相机'}}
-    </button>
-    <button class="btn-plain" style="margin-top:16rpx" bindtap="scanQr">扫一扫相机屏幕上的二维码</button>
-    <view wx:if="{{remembered}}" class="muted" style="margin-top:12rpx">
-      已记住这台相机，下次连上会自动配对，不用再输配对码。
-    </view>
-    <view wx:if="{{devices.length}}" style="margin-top:16rpx">
-      <view
-        wx:for="{{devices}}"
-        wx:key="deviceId"
-        bindtap="connect"
-        data-id="{{item.deviceId}}"
-        data-name="{{item.name}}"
-        style="padding:24rpx;border-top:1rpx solid #2c1c49;display:flex;justify-content:space-between;align-items:center">
-        <text>{{item.name || '未命名设备'}}</text>
-        <text class="muted">{{connectingId === item.deviceId ? '连接中…' : item.RSSI + ' dBm'}}</text>
+  <!-- 已绑定设备 / 入口 -->
+  <view class="card" wx:if="{{!connected && !binding}}">
+    <view class="title">我的相机</view>
+
+    <block wx:if="{{bound.length}}">
+      <view wx:for="{{bound}}" wx:key="deviceId" class="devRow">
+        <view class="devMeta">
+          <view class="devName">
+            {{item.name}}
+            <text wx:if="{{index === 0}}" class="tag">上次使用</text>
+          </view>
+          <view class="muted">{{item.ip ? item.ip + ':' + item.port : '连接后自动获取地址'}}</view>
+        </view>
+        <button
+          class="btn devBtn"
+          bindtap="connectSaved"
+          data-id="{{item.deviceId}}"
+          loading="{{connecting && connectingId === item.deviceId}}"
+          disabled="{{connecting}}">连接</button>
+        <view class="unbind" bindtap="unbind" data-id="{{item.deviceId}}">解绑</view>
       </view>
-    </view>
-    <view wx:if="{{!adapterReady}}" class="muted" style="margin-top:16rpx">
-      蓝牙不可用时会一直停在这里，先检查手机和微信的蓝牙权限。
-    </view>
+      <view class="hint" style="margin-top:16rpx">点「连接」直接进入控制，不用再配对。</view>
+    </block>
+
+    <view wx:else class="hint">还没有绑定相机。点下面的按钮，扫一下 CLK 相机屏幕上显示的二维码就能绑定。</view>
+
+    <button class="btn" style="margin-top:24rpx" bindtap="bindNew">＋ 绑定新设备</button>
+    <view class="hint" style="margin-top:14rpx">扫码即绑定，不用输数字。相机端 App 要先启动服务，手机蓝牙保持开启。</view>
   </view>
 
-  <!-- 配对 -->
+  <!-- 绑定中 -->
+  <view class="card" wx:if="{{binding}}">
+    <view class="title">绑定新设备</view>
+    <view class="hint">{{bindingText}}</view>
+    <view class="hint" style="margin-top:12rpx">请让相机屏幕保持亮着，二维码里的配对码是一次性的。</view>
+    <button class="btn-plain" style="margin-top:24rpx" bindtap="cancelBind">取消</button>
+  </view>
+
+  <!-- 连上但还没配对（正常只闪一下） -->
   <view class="card" wx:if="{{connected && !paired}}">
-    <view class="title">输入配对码</view>
-    <view class="hint">相机屏幕上会显示 6 位数字，输进去即可。</view>
-    <input
-      type="number"
-      maxlength="6"
-      value="{{pin}}"
-      bindinput="onPinInput"
-      placeholder="000000"
-      style="margin:24rpx 0;background:#120b22;border:1rpx solid #3a2a52;border-radius:18rpx;padding:26rpx;text-align:center;font-size:44rpx;letter-spacing:12rpx;color:#fff" />
-    <button class="btn" bindtap="pair">配对</button>
-    <view class="muted" style="margin-top:16rpx">设备：{{deviceLabel}}</view>
+    <view class="title">正在配对…</view>
+    <view class="hint">正在用记住的凭证登录相机，请稍等。</view>
+    <view class="hint" style="margin-top:12rpx">一直停在这里的话，断开后点「绑定新设备」重新扫码。</view>
+    <button class="btn-plain" style="margin-top:24rpx" bindtap="disconnect">断开</button>
   </view>
 
   <!-- 控制 -->
