@@ -9,6 +9,10 @@
     <button class="btn" style="margin-top:24rpx" bindtap="scan" loading="{{scanning}}">
       {{scanning ? '正在搜索…' : '搜索相机'}}
     </button>
+    <button class="btn-plain" style="margin-top:16rpx" bindtap="scanQr">扫一扫相机屏幕上的二维码</button>
+    <view wx:if="{{remembered}}" class="muted" style="margin-top:12rpx">
+      已记住这台相机，下次连上会自动配对，不用再输配对码。
+    </view>
     <view wx:if="{{devices.length}}" style="margin-top:16rpx">
       <view
         wx:for="{{devices}}"

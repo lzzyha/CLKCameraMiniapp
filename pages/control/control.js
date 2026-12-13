@@ -21,13 +21,16 @@ Page({
     media: [],
     total: 0,
     webUrl: '',
-    busy: false
+    busy: false,
+    remembered: false
   },
 
   onLoad: function () {
     var self = this
     this.mediaBuffer = []
     this.recStartAt = 0
+    this.pendingPin = ''
+    this.setData({ remembered: !!wx.getStorageSync('rcam.token') })
     this.ble = new ble.BleClient({
       onLine: function (line) { self.handleLine(line) },
       onState: function (state) {
@@ -118,6 +121,7 @@ Page({
       })
       wx.showToast({ title: '已连接', icon: 'success' })
       self.ble.writeLine('HELLO').catch(function () {})
+      self.autoAuth(id)
     }).catch(function (err) {
       self.setData({ connectingId: '' })
       var msg = '连接失败'
@@ -126,6 +130,19 @@ Page({
       wx.showToast({ title: msg, icon: 'none', duration: 2400 })
       self.ble.close()
     })
+  },
+
+  // 同一个相机第二次连上时，用记住的 token 静默配对；否则用刚扫码/输入的配对码
+  autoAuth: function (deviceId) {
+    var stored = wx.getStorageSync('rcam.token') || ''
+    var storedDevice = wx.getStorageSync('rcam.device') || ''
+    if (stored && storedDevice === deviceId) {
+      this.ble.writeLine('AUTH ' + stored).catch(function () {})
+      return
+    }
+    if (this.pendingPin) {
+      this.ble.writeLine('AUTH ' + this.pendingPin).catch(function () {})
+    }
   },
 
   handleDisconnected: function () {
@@ -152,6 +169,14 @@ Page({
       return
     }
     if (line.indexOf('AUTH BAD') === 0) {
+      var left = parseInt(line.substring(9), 10)
+      if (left === -1) {
+        // 记住的 token 失效了（相机端换了码），清掉后用配对码重新配对
+        wx.removeStorageSync('rcam.token')
+        this.setData({ remembered: false })
+        wx.showToast({ title: '需要重新配对：输入相机上的配对码', icon: 'none', duration: 2600 })
+        return
+      }
       wx.showToast({ title: '配对码不对', icon: 'none' })
       return
     }
@@ -221,10 +246,14 @@ Page({
 
   onPaired: function (token) {
     var self = this
+    wx.setStorageSync('rcam.token', token)
+    wx.setStorageSync('rcam.device', this.ble.deviceId)
+    this.pendingPin = ''
     this.setData({
       paired: true,
       pinNeeded: false,
       token: token,
+      remembered: true,
       statusText: '已配对'
     })
     wx.showToast({ title: '配对成功', icon: 'success' })
@@ -281,6 +310,64 @@ Page({
 
   onPinInput: function (e) {
     this.setData({ pin: e.detail.value })
+  },
+
+  // 扫相机屏幕上的二维码：rcam://pair 自动填配对码，http 地址直接给出网页入口
+  scanQr: function () {
+    var self = this
+    wx.scanCode({
+      onlyFromCamera: false,
+      scanType: ['qrCode'],
+      success: function (res) { self.applyScan(res.result || '') },
+      fail: function () {}
+    })
+  },
+
+  applyScan: function (text) {
+    if (!text) return
+    if (text.indexOf('http://') === 0 || text.indexOf('https://') === 0) {
+      this.setData({ webUrl: text })
+      wx.showModal({
+        title: '网页控制地址',
+        content: text + '\n\n复制后到 Safari 打开，可看实时画面和相册。',
+        confirmText: '复制',
+        success: function (r) {
+          if (r.confirm) wx.setClipboardData({ data: text })
+        }
+      })
+      return
+    }
+    if (text.indexOf('WIFI:') === 0) {
+      wx.showModal({
+        title: '这是 Wi-Fi 码',
+        content: '请用 iPhone 自带「相机」扫这个码，可以直接连上相机热点。',
+        showCancel: false
+      })
+      return
+    }
+    if (text.indexOf('rcam://pair') === 0) {
+      var query = text.split('?')[1] || ''
+      var map = {}
+      query.split('&').forEach(function (kv) {
+        var i = kv.indexOf('=')
+        if (i > 0) map[kv.substring(0, i)] = decodeURIComponent(kv.substring(i + 1))
+      })
+      var patch = { pin: map.c || '' }
+      if (map.h) patch.ip = map.h
+      if (map.p) patch.port = parseInt(map.p, 10) || 0
+      if (map.h && map.p) patch.webUrl = 'http://' + map.h + ':' + map.p + '/ui'
+      this.setData(patch)
+      this.pendingPin = map.c || ''
+      if (this.data.connected && this.pendingPin) {
+        this.ble.writeLine('AUTH ' + this.pendingPin).catch(function () {})
+        wx.showToast({ title: '已读取配对码，正在配对', icon: 'none' })
+      } else {
+        wx.showToast({ title: '已读取配对码，连上设备会自动配对', icon: 'none', duration: 2400 })
+        if (!this.data.scanning) this.scan()
+      }
+      return
+    }
+    wx.showToast({ title: '这不是相机的二维码', icon: 'none' })
   },
 
   pair: function () {
