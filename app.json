@@ -1,0 +1,15 @@
+{
+  "pages": [
+    "pages/control/control"
+  ],
+  "window": {
+    "navigationBarTitleText": "CLK遥控相机",
+    "navigationBarBackgroundColor": "#12081f",
+    "navigationBarTextStyle": "white",
+    "backgroundColor": "#12081f",
+    "backgroundTextStyle": "dark"
+  },
+  "style": "v2",
+  "sitemapLocation": "sitemap.json",
+  "permission": {}
+}

@@ -1,0 +1,114 @@
+<view class="container">
+
+  <!-- 连接 -->
+  <view class="card" wx:if="{{!connected}}">
+    <view class="title">连接相机</view>
+    <view class="hint">1. 先打开相机端 App，启动服务；</view>
+    <view class="hint">2. 手机连上相机热点（或在同一 Wi-Fi）；</view>
+    <view class="hint">3. 打开手机蓝牙，点下面的按钮搜索设备。</view>
+    <button class="btn" style="margin-top:24rpx" bindtap="scan" loading="{{scanning}}">
+      {{scanning ? '正在搜索…' : '搜索相机'}}
+    </button>
+    <view wx:if="{{devices.length}}" style="margin-top:16rpx">
+      <view
+        wx:for="{{devices}}"
+        wx:key="deviceId"
+        bindtap="connect"
+        data-id="{{item.deviceId}}"
+        data-name="{{item.name}}"
+        style="padding:24rpx;border-top:1rpx solid #2c1c49;display:flex;justify-content:space-between;align-items:center">
+        <text>{{item.name || '未命名设备'}}</text>
+        <text class="muted">{{connectingId === item.deviceId ? '连接中…' : item.RSSI + ' dBm'}}</text>
+      </view>
+    </view>
+    <view wx:if="{{!adapterReady}}" class="muted" style="margin-top:16rpx">
+      蓝牙不可用时会一直停在这里，先检查手机和微信的蓝牙权限。
+    </view>
+  </view>
+
+  <!-- 配对 -->
+  <view class="card" wx:if="{{connected && !paired}}">
+    <view class="title">输入配对码</view>
+    <view class="hint">相机屏幕上会显示 6 位数字，输进去即可。</view>
+    <input
+      type="number"
+      maxlength="6"
+      value="{{pin}}"
+      bindinput="onPinInput"
+      placeholder="000000"
+      style="margin:24rpx 0;background:#120b22;border:1rpx solid #3a2a52;border-radius:18rpx;padding:26rpx;text-align:center;font-size:44rpx;letter-spacing:12rpx;color:#fff" />
+    <button class="btn" bindtap="pair">配对</button>
+    <view class="muted" style="margin-top:16rpx">设备：{{deviceLabel}}</view>
+  </view>
+
+  <!-- 控制 -->
+  <block wx:if="{{paired}}">
+    <view class="card">
+      <view class="row" style="justify-content:space-between">
+        <text style="font-weight:600">{{deviceLabel}}</text>
+        <text class="muted">{{battery >= 0 ? '电量 ' + battery + '%' : ''}}</text>
+      </view>
+
+      <view wx:if="{{recording}}"
+        style="margin-top:20rpx;background:#5a1b2c;border-radius:16rpx;padding:20rpx;text-align:center;color:#ffb3c4;font-weight:700;letter-spacing:2rpx">
+        ● REC {{recText}}
+      </view>
+
+      <view class="hint" style="margin-top:20rpx">
+        实时画面在相机自带网页里看，帧率最流畅；这里负责拍照、录像和相册。
+      </view>
+
+      <view class="row gap" style="margin-top:28rpx">
+        <button class="btn" bindtap="shoot" disabled="{{busy}}">拍照</button>
+        <button class="{{recording ? 'btn-danger' : 'btn-plain'}}" bindtap="toggleRecord">
+          {{recording ? '停止录像' : '开始录像'}}
+        </button>
+      </view>
+
+      <view class="row gap" style="margin-top:20rpx">
+        <button class="btn-plain" bindtap="copyWebUrl">复制网页地址</button>
+        <button class="btn-plain" bindtap="requestMedia">刷新相册</button>
+      </view>
+
+      <view class="muted" style="margin-top:18rpx">状态：{{statusText}}</view>
+      <view class="muted" wx:if="{{webUrl}}">网页地址：{{webUrl}}</view>
+    </view>
+
+    <!-- 相册 -->
+    <view class="card">
+      <view class="row" style="justify-content:space-between;margin-bottom:16rpx">
+        <text style="font-weight:600">相册</text>
+        <text class="muted">共 {{total}} 项 · 长按可删除</text>
+      </view>
+
+      <view wx:if="{{!media.length}}" class="hint">还没有照片。拍一张试试。</view>
+
+      <view style="display:flex;flex-wrap:wrap;margin:-6rpx">
+        <view
+          wx:for="{{media}}"
+          wx:key="id"
+          bindtap="preview"
+          bindlongpress="deleteMedia"
+          data-index="{{index}}"
+          style="width:33.33%;padding:6rpx;box-sizing:border-box">
+          <view style="position:relative;width:100%;padding-top:100%;background:#241540;border-radius:14rpx;overflow:hidden">
+            <image
+              src="{{item.thumbUrl}}"
+              mode="aspectFill"
+              style="position:absolute;left:0;top:0;width:100%;height:100%"></image>
+            <view wx:if="{{item.video}}"
+              style="position:absolute;right:8rpx;bottom:8rpx;background:rgba(0,0,0,.6);border-radius:8rpx;padding:2rpx 10rpx;font-size:20rpx">
+              视频
+            </view>
+          </view>
+        </view>
+      </view>
+    </view>
+
+    <button class="btn-plain" bindtap="disconnect" style="margin-top:10rpx">断开连接</button>
+  </block>
+
+  <view class="hint" style="margin-top:30rpx;opacity:.7">
+    提示：小程序里看不到实时取景（MJPEG 无法在小程序内播放）。要边看边拍，把上面的网页地址复制到 Safari 打开即可。
+  </view>
+</view>

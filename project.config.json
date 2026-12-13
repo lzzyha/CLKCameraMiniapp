@@ -1,0 +1,18 @@
+{
+  "description": "CLK遥控相机 · 微信小程序控制端",
+  "appid": "wxc6aafb9c7465e6e4",
+  "projectname": "CLK遥控相机",
+  "compileType": "miniprogram",
+  "libVersion": "3.5.5",
+  "miniprogramRoot": "./",
+  "setting": {
+    "urlCheck": false,
+    "es6": true,
+    "enhance": true,
+    "postcss": true,
+    "minified": true,
+    "packNpmManually": false,
+    "packNpmRelationList": []
+  },
+  "condition": {}
+}
