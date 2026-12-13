@@ -1,10 +1,10 @@
 # CLK Remote Camera · WeChat Mini Program
 
-The WeChat side of [RmtCameraX](https://github.com/lzzyha/RmtCameraX) (Android camera node "CLK相机"): **BLE connect, shutter, record, status**, with no domain, no App Store and no Apple signing.
+The WeChat side of [CLKCamera](https://github.com/lzzyha/CLKCamera) (Android camera node "CLK相机"): **BLE connect, shutter, record, status**, with no domain, no App Store and no Apple signing.
 
 AppID: `wxc6aafb9c7465e6e4`
 
-Background and system design: [requirements](https://github.com/lzzyha/RmtCameraX/blob/main/docs/REQUIREMENTS.en.md) · [design](https://github.com/lzzyha/RmtCameraX/blob/main/docs/DESIGN.en.md)
+Background and system design: [requirements](https://github.com/lzzyha/CLKCamera/blob/main/docs/REQUIREMENTS.en.md) · [design](https://github.com/lzzyha/CLKCamera/blob/main/docs/DESIGN.en.md)
 
 ## Why BLE plus image components
 

@@ -1,10 +1,10 @@
 # CLK遥控相机 · 微信小程序端
 
-配合 [RmtCameraX](https://github.com/lzzyha/RmtCameraX)（安卓相机端「CLK相机」）使用的微信小程序：**蓝牙连接、拍照、录像、看状态**，不依赖域名、不需要 App Store、也不需要 Apple 签名。
+配合 [CLKCamera](https://github.com/lzzyha/CLKCamera)（安卓相机端「CLK相机」）使用的微信小程序：**蓝牙连接、拍照、录像、看状态**，不依赖域名、不需要 App Store、也不需要 Apple 签名。
 
 AppID：`wxc6aafb9c7465e6e4`
 
-需求背景与整体设计：[需求说明](https://github.com/lzzyha/RmtCameraX/blob/main/docs/需求说明.md) · [设计说明](https://github.com/lzzyha/RmtCameraX/blob/main/docs/设计说明.md)
+需求背景与整体设计：[需求说明](https://github.com/lzzyha/CLKCamera/blob/main/docs/需求说明.md) · [设计说明](https://github.com/lzzyha/CLKCamera/blob/main/docs/设计说明.md)
 
 ## 为什么是"蓝牙 + 图片组件"
 
