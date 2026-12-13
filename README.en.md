@@ -11,7 +11,7 @@ Background and system design: [requirements](https://github.com/lzzyha/RmtCamera
 In a released Mini Program `wx.request` may only reach registered HTTPS domains, so `http://192.168.x.x:8765` cannot be called at all. `<image>`, `wx.previewImage` and `<video>` are exempt. Hence:
 
 - **BLE**: pairing, shutter, record start/stop, status (battery, free space, recording, session counts), album metadata.
-- **Web address**: one tap copies `http://<ip>:<port>/ui?c=<pin>` to a browser for the live view and the full album.
+- **Web address**: one tap copies `http://<ip>:<port>/ui` to a browser for the live view and the full album (the web console needs no pairing code).
 
 There is deliberately **no album inside the Mini Program**: domain restrictions and slow large-image loads make the web page the better place for it.
 
