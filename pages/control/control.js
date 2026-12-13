@@ -20,15 +20,12 @@ Page({
     battery: -1,
     recording: false,
     recText: '00:00',
-    media: [],
-    total: 0,
     webUrl: '',
     busy: false
   },
 
   onLoad: function () {
     var self = this
-    this.mediaBuffer = []
     this.recStartAt = 0
     this.bindPending = null
     this.helloInfo = null
@@ -380,8 +377,7 @@ Page({
       adapterReady: false,
       token: '',
       recording: false,
-      statusText: '已断开',
-      media: []
+      statusText: '已断开'
     })
   },
 
@@ -411,7 +407,6 @@ Page({
     }
     if (line.indexOf('OK PHOTO') === 0) {
       wx.showToast({ title: '已拍照', icon: 'success' })
-      this.requestMedia()
       return
     }
     if (line.indexOf('OK RECSTART') === 0) {
@@ -420,24 +415,6 @@ Page({
     }
     if (line.indexOf('OK RECSTOP') === 0) {
       wx.showToast({ title: '录像已保存', icon: 'success' })
-      this.requestMedia()
-      return
-    }
-    if (line.indexOf('OK MEDIA ') === 0) {
-      this.mediaBuffer = []
-      this.mediaTotal = parseInt(line.substring(9), 10) || 0
-      if (this.mediaTotal === 0) this.flushMedia()
-      return
-    }
-    if (line.indexOf('MI ') === 0) {
-      var item = this.parseJson(line.substring(3))
-      if (item) this.mediaBuffer.push(item)
-      if (this.mediaBuffer.length >= Math.min(this.mediaTotal || 0, 20)) this.flushMedia()
-      return
-    }
-    if (line.indexOf('OK DEL') === 0) {
-      wx.showToast({ title: '已删除', icon: 'none' })
-      this.requestMedia()
       return
     }
     if (line.indexOf('ERR ') === 0) {
@@ -514,7 +491,6 @@ Page({
     this.statusTimer = setInterval(function () {
       self.ble.writeLine('STATUS').catch(function () {})
     }, 2500)
-    this.requestMedia()
   },
 
   onAuthExpired: function () {
@@ -532,7 +508,6 @@ Page({
       binding: false,
       bindingText: '',
       token: '',
-      media: [],
       statusText: '已断开'
     })
     wx.showModal({
@@ -612,65 +587,6 @@ Page({
     })
   },
 
-  requestMedia: function () {
-    if (!this.data.token) return
-    this.mediaBuffer = []
-    this.mediaTotal = 0
-    this.ble.writeLine('MEDIA 0 20').catch(function () {})
-  },
-
-  flushMedia: function () {
-    var ip = this.data.ip
-    var port = this.data.port
-    var token = this.data.token
-    var list = this.mediaBuffer.map(function (m) {
-      var base = 'http://' + ip + ':' + port + '/api/v1/media/' + m.i
-      return {
-        id: m.i,
-        video: m.t === 'v',
-        size: m.s || 0,
-        duration: m.d || 0,
-        thumbUrl: base + '/thumb?t=' + token,
-        fileUrl: base + '/file?t=' + token
-      }
-    })
-    this.setData({ media: list, total: this.mediaTotal || list.length })
-  },
-
-  preview: function (e) {
-    var index = e.currentTarget.dataset.index
-    var item = this.data.media[index]
-    if (!item) return
-    if (item.video) {
-      wx.previewMedia({
-        sources: [{ url: item.fileUrl, type: 'video', poster: item.thumbUrl }],
-        current: 0
-      })
-      return
-    }
-    var urls = this.data.media.filter(function (m) { return !m.video }).map(function (m) { return m.fileUrl })
-    wx.previewImage({ urls: urls, current: item.fileUrl })
-  },
-
-  deleteMedia: function (e) {
-    var self = this
-    var index = e.currentTarget.dataset.index
-    var item = this.data.media[index]
-    if (!item) return
-    wx.showModal({
-      title: '删除文件',
-      content: item.id,
-      confirmText: '删除',
-      confirmColor: '#c0269a',
-      success: function (res) {
-        if (!res.confirm) return
-        self.ble.writeLine('DEL ' + item.id).catch(function () {
-          wx.showToast({ title: '发送失败', icon: 'none' })
-        })
-      }
-    })
-  },
-
   copyWebUrl: function () {
     var url = this.data.webUrl
     if (!url) {
@@ -699,15 +615,10 @@ Page({
       connecting: false,
       connectingId: '',
       adapterReady: false,
-      media: [],
       statusText: '已断开',
       token: ''
     })
-  },
-
-  formatSize: function (bytes) {
-    if (!bytes) return ''
-    if (bytes > 1048576) return (bytes / 1048576).toFixed(1) + 'M'
-    return Math.max(1, Math.round(bytes / 1024)) + 'K'
   }
 })
+
+

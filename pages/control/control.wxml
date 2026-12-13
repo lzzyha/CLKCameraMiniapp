@@ -54,16 +54,13 @@
         <text class="muted">{{battery >= 0 ? '电量 ' + battery + '%' : ''}}</text>
       </view>
 
-      <view wx:if="{{recording}}"
-        style="margin-top:20rpx;background:#5a1b2c;border-radius:16rpx;padding:20rpx;text-align:center;color:#ffb3c4;font-weight:700;letter-spacing:2rpx">
-        ● REC {{recText}}
+      <view class="statusBox {{recording ? 'rec' : ''}} {{busy ? 'busy' : ''}}">
+        <text wx:if="{{recording}}">● 正在录像 {{recText}}</text>
+        <text wx:elif="{{busy}}">正在拍照…</text>
+        <text wx:else>{{statusText === '待机' || statusText === '已配对' ? '待机 · 可以拍照或录像' : statusText}}</text>
       </view>
 
-      <view class="hint" style="margin-top:20rpx">
-        实时画面在相机自带网页里看，帧率最流畅；这里负责拍照、录像和相册。
-      </view>
-
-      <view class="row gap" style="margin-top:28rpx">
+      <view class="row gap" style="margin-top:24rpx">
         <button class="btn" bindtap="shoot" disabled="{{busy}}">拍照</button>
         <button class="{{recording ? 'btn-danger' : 'btn-plain'}}" bindtap="toggleRecord">
           {{recording ? '停止录像' : '开始录像'}}
@@ -72,45 +69,11 @@
 
       <view class="row gap" style="margin-top:20rpx">
         <button class="btn-plain" bindtap="copyWebUrl">复制网页地址</button>
-        <button class="btn-plain" bindtap="requestMedia">刷新相册</button>
+        <button class="btn-plain" bindtap="disconnect">断开连接</button>
       </view>
 
-      <view class="muted" style="margin-top:18rpx">状态：{{statusText}}</view>
-      <view class="muted" wx:if="{{webUrl}}">网页地址：{{webUrl}}</view>
+      <view class="muted" wx:if="{{webUrl}}" style="margin-top:18rpx">网页地址：{{webUrl}}</view>
     </view>
-
-    <!-- 相册 -->
-    <view class="card">
-      <view class="row" style="justify-content:space-between;margin-bottom:16rpx">
-        <text style="font-weight:600">相册</text>
-        <text class="muted">共 {{total}} 项 · 长按可删除</text>
-      </view>
-
-      <view wx:if="{{!media.length}}" class="hint">还没有照片。拍一张试试。</view>
-
-      <view style="display:flex;flex-wrap:wrap;margin:-6rpx">
-        <view
-          wx:for="{{media}}"
-          wx:key="id"
-          bindtap="preview"
-          bindlongpress="deleteMedia"
-          data-index="{{index}}"
-          style="width:33.33%;padding:6rpx;box-sizing:border-box">
-          <view style="position:relative;width:100%;padding-top:100%;background:#241540;border-radius:14rpx;overflow:hidden">
-            <image
-              src="{{item.thumbUrl}}"
-              mode="aspectFill"
-              style="position:absolute;left:0;top:0;width:100%;height:100%"></image>
-            <view wx:if="{{item.video}}"
-              style="position:absolute;right:8rpx;bottom:8rpx;background:rgba(0,0,0,.6);border-radius:8rpx;padding:2rpx 10rpx;font-size:20rpx">
-              视频
-            </view>
-          </view>
-        </view>
-      </view>
-    </view>
-
-    <button class="btn-plain" bindtap="disconnect" style="margin-top:10rpx">断开连接</button>
   </block>
 
   <view class="hint" style="margin-top:30rpx;opacity:.7">

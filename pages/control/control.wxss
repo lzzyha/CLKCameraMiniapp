@@ -51,3 +51,25 @@
   font-size: 24rpx;
   color: #a496bd;
 }
+
+.statusBox {
+  margin-top: 22rpx;
+  padding: 22rpx;
+  border-radius: 16rpx;
+  background: #241540;
+  color: #c9b8e6;
+  text-align: center;
+  font-size: 28rpx;
+  letter-spacing: 1rpx;
+}
+
+.statusBox.rec {
+  background: #5a1b2c;
+  color: #ffb3c4;
+  font-weight: 700;
+}
+
+.statusBox.busy {
+  background: #2c1c49;
+  color: #e0d3f5;
+}
