@@ -469,11 +469,13 @@ Page({
         return self.ble.connect(hit.deviceId).then(function () {
           self.ble.writeLine('HELLO').catch(function () {})
           self.ble.writeLine('AUTH ' + map.c).catch(function () {})
+          self.armBindTimer()
         })
       })
     }).catch(function (err) {
       if (seq !== self.bindSeq) return
       self.bindPending = null
+      self.clearBindTimer()
       self.setData({ binding: false, bindingText: '' })
       var msg = (err && err.message === 'no-device')
         ? '没找到相机：确认相机 App 已启动、蓝牙已开、离近一点'
@@ -486,8 +488,30 @@ Page({
   cancelBind: function () {
     this.bindSeq++
     this.bindPending = null
+    this.clearBindTimer()
     this.resetBle()
     this.setData({ binding: false, bindingText: '', connecting: false, connectingId: '' })
+  },
+
+  // 等服务端 AUTH OK 的看门狗：超时就收摊，别让界面一直卡在“正在配对”
+  armBindTimer: function () {
+    var self = this
+    this.clearBindTimer()
+    this.bindTimer = setTimeout(function () {
+      if (!self.data.binding) return
+      self.bindSeq++
+      self.bindPending = null
+      self.resetBle()
+      self.setData({ binding: false, bindingText: '' })
+      wx.showToast({ title: '配对超时，请重新扫相机屏幕上的二维码', icon: 'none', duration: 2800 })
+    }, 15000)
+  },
+
+  clearBindTimer: function () {
+    if (this.bindTimer) {
+      clearTimeout(this.bindTimer)
+      this.bindTimer = null
+    }
   },
 
   unbind: function (e) {
@@ -523,8 +547,21 @@ Page({
     }
     if (line.indexOf('AUTH BAD') === 0) {
       var left = parseInt(line.substring(9), 10)
-      if (left === -1) this.onAuthExpired()
-      else wx.showToast({ title: '配对码不对', icon: 'none' })
+      if (left === -1) {
+        this.onAuthExpired()
+        return
+      }
+      if (this.data.binding) {
+        // 相机重启过、或扫的是旧截图：屏幕上的配对码已经换了
+        this.bindSeq++
+        this.bindPending = null
+        this.clearBindTimer()
+        this.resetBle()
+        this.setData({ binding: false, bindingText: '' })
+        wx.showToast({ title: '配对码已变，请重新扫相机屏幕上的二维码', icon: 'none', duration: 3000 })
+      } else {
+        wx.showToast({ title: '配对码不对', icon: 'none' })
+      }
       return
     }
     if (line.indexOf('AUTH WAIT') === 0) {
@@ -579,6 +616,7 @@ Page({
 
   onPaired: function (token) {
     var self = this
+    this.clearBindTimer()
     var info = this.helloInfo || {}
     var dev = null
     if (this.bindPending) {
